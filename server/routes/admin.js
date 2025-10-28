@@ -310,8 +310,10 @@ router.post('/notify', requireAuth, requireAdmin, async (req, res) => {
 
       await transporter.sendMail({
         from: gmailUser,
+        to: gmailUser,
         bcc: emails.join(', '),
         subject: (typeof subject === 'string' && subject.trim()) ? subject.trim() : 'Admin Notification',
+        text: String(message),
         html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">${String(message).replace(/\n/g, '<br>')}</div>`,
       });
 
