@@ -30,6 +30,7 @@ import {
   Truck,
   Tags,
   MessageCircle,
+  Megaphone,
 } from 'lucide-react';
 import {
   Dialog,
@@ -42,6 +43,8 @@ import {
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import slugify from 'slugify';
 
 const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || '';
@@ -86,6 +89,7 @@ const NAV_ITEMS = [
     { id: 'categories', label: 'Categories', icon: Tags },
     { id: 'orders', label: 'Orders', icon: Receipt },
     { id: 'users', label: 'Users', icon: Users2 },
+    { id: 'notifications', label: 'Notifications', icon: Megaphone },
     { id: 'home', label: 'Home Ticker & New Arrivals', icon: LayoutDashboard },
     { id: 'support', label: 'Support Center', icon: MessageCircle },
     { id: 'contact', label: 'Contact Settings', icon: MessageCircle },
@@ -189,6 +193,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   };
 
   const rawUrl = path.startsWith('http') ? path : joinUrl(API_BASE, path);
+
 
   const doFetch = async (targetUrl: string) => {
     const token = (typeof window !== 'undefined') ? localStorage.getItem('token') : null;
@@ -310,6 +315,12 @@ type ProductFormState = {
   sizeInventory: Array<{ code: string; label: string; qty: number }>;
   sizeChartUrl: string;
   sizeChartTitle: string;
+  sizeChart: {
+    title: string;
+    rows: Array<{ sizeLabel: string; chest: string; brandSize: string }>;
+    guidelines: string;
+    diagramUrl: string;
+  };
   highlights: string[];
   longDescription: string;
   specs: Array<{ key: string; value: string }>;
@@ -328,6 +339,12 @@ const EMPTY_FORM: ProductFormState = {
   sizeInventory: [],
   sizeChartUrl: '',
   sizeChartTitle: '',
+  sizeChart: {
+    title: '',
+    rows: [],
+    guidelines: '',
+    diagramUrl: '',
+  },
   highlights: [],
   longDescription: '',
   specs: [],
@@ -391,6 +408,70 @@ const Admin = () => {
   const [selectAllOnPage, setSelectAllOnPage] = useState(false);
   const [selectAllResults, setSelectAllResults] = useState(false);
 
+  // Notifications state
+  const [notifySearch, setNotifySearch] = useState('');
+  const [notifySelectedIds, setNotifySelectedIds] = useState<Set<string>>(new Set());
+  const [notifyMessage, setNotifyMessage] = useState('');
+  const [notifySending, setNotifySending] = useState(false);
+
+  const filteredNotifyUsers = useMemo(() => {
+    const q = notifySearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) =>
+      String(u.name || '').toLowerCase().includes(q) ||
+      String(u.email || '').toLowerCase().includes(q)
+    );
+  }, [users, notifySearch]);
+
+  const allNotifyIds = useMemo(() => (
+    filteredNotifyUsers
+      .map((u) => String((u as any)._id || (u as any).id || ''))
+      .filter((x) => x)
+  ), [filteredNotifyUsers]);
+
+  const allNotifySelected = useMemo(() => (
+    allNotifyIds.length > 0 && allNotifyIds.every((id) => notifySelectedIds.has(String(id)))
+  ), [allNotifyIds, notifySelectedIds]);
+
+  const toggleNotifySelectAll = (checked: boolean) => {
+    setNotifySelectedIds(new Set(checked ? allNotifyIds.map(String) : []));
+  };
+
+  const toggleNotifyUser = (id: string, checked: boolean) => {
+    setNotifySelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(String(id));
+      else next.delete(String(id));
+      return next;
+    });
+  };
+
+  const sendNotifications = async () => {
+    const ids = Array.from(notifySelectedIds);
+    if (ids.length === 0) {
+      toast.error('Select at least one user');
+      return;
+    }
+    if (!notifyMessage.trim()) {
+      toast.error('Message is required');
+      return;
+    }
+    try {
+      setNotifySending(true);
+      await apiFetch<any>('/api/admin/notify', {
+        method: 'POST',
+        body: JSON.stringify({ userIds: ids, message: notifyMessage.trim(), subject: 'Admin Notification' }),
+      });
+      toast.success('Notification queued to send');
+      setNotifySelectedIds(new Set());
+      setNotifyMessage('');
+    } catch (e: any) {
+      toast.error(String(e?.message || 'Failed to send'));
+    } finally {
+      setNotifySending(false);
+    }
+  };
+
   const [settings, setSettings] = useState<IntegrationSettings>(createDefaultSettings);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [paymentForm, setPaymentForm] = useState<PaymentSettingsForm>(createDefaultPaymentSettings);
@@ -407,6 +488,7 @@ const Admin = () => {
   // Home settings state
   const [homeTicker, setHomeTicker] = useState<Array<{ id: string; text: string; url?: string; startAt?: string; endAt?: string; priority?: number }>>([]);
   const [homeLimit, setHomeLimit] = useState<number>(20);
+  const [homeFeatureRows, setHomeFeatureRows] = useState<Array<{ key: string; title: string; link: string; imageAlt?: string }>>([]);
   const [homeLoading, setHomeLoading] = useState<boolean>(false);
   const [homeSaving, setHomeSaving] = useState<boolean>(false);
 
@@ -460,6 +542,12 @@ const Admin = () => {
       sizeInventory: Array.isArray(product.sizeInventory) ? product.sizeInventory : [],
       sizeChartUrl: product.sizeChartUrl ?? '',
       sizeChartTitle: product.sizeChartTitle ?? '',
+      sizeChart: product.sizeChart ?? {
+        title: '',
+        rows: [],
+        guidelines: '',
+        diagramUrl: '',
+      },
       highlights: Array.isArray(product.highlights) ? product.highlights : [],
       longDescription: product.longDescription ?? '',
       specs: Array.isArray(product.specs) ? product.specs : [],
@@ -614,16 +702,20 @@ const Admin = () => {
         const data: any = res.json.data;
         const ticker = Array.isArray(data.ticker) ? data.ticker : [];
         const limit = Number(data.newArrivalsLimit || 0) || 20;
+        const featureRows = Array.isArray(data.featureRows) ? data.featureRows : [];
         setHomeTicker(ticker.map((x:any)=>({ id: String(x.id || ''), text: String(x.text || ''), url: x.url || '', startAt: x.startAt || '', endAt: x.endAt || '', priority: Number(x.priority || 0) })));
         setHomeLimit(limit);
+        setHomeFeatureRows(featureRows.map((fr:any)=>({ key: String(fr.key || ''), title: String(fr.title || ''), link: String(fr.link || ''), imageAlt: String(fr.imageAlt || '') })));
       } else {
         setHomeTicker([]);
         setHomeLimit(20);
+        setHomeFeatureRows([]);
       }
     } catch (e:any) {
       console.warn('Failed to load home settings', e?.message || e);
       setHomeTicker([]);
       setHomeLimit(20);
+      setHomeFeatureRows([]);
     } finally {
       setHomeLoading(false);
     }
@@ -632,8 +724,14 @@ const Admin = () => {
   const saveHomeSettings = async () => {
     try {
       setHomeSaving(true);
-      const payload = { ticker: homeTicker.map((x)=>({ ...x, text: String(x.text || '').trim() })).filter((x)=>x.text.length>0), newArrivalsLimit: homeLimit };
-      await apiFetch<any>(`/api/admin/settings/home?v=${Date.now()}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      const payload = {
+        home: {
+          ticker: homeTicker.map((x)=>({ ...x, text: String(x.text || '').trim() })).filter((x)=>x.text.length>0),
+          newArrivalsLimit: homeLimit,
+          featureRows: homeFeatureRows.filter((fr)=>fr.key && fr.title && fr.link),
+        }
+      };
+      await apiFetch<any>(`/api/settings/home`, { method: 'PATCH', body: JSON.stringify(payload) });
       toast.success('Home settings updated');
       await fetchHomeSettings();
     } catch (e:any) {
@@ -1056,6 +1154,18 @@ const handleProductSubmit = async (e: React.FormEvent) => {
 
     try {
       setSaving(true);
+      const sizeChartData = productForm.sizeChart;
+      const sizeChartPayload = sizeChartData && (sizeChartData.title.trim() || sizeChartData.rows?.length > 0 || sizeChartData.guidelines.trim())
+        ? {
+            title: sizeChartData.title.trim() || undefined,
+            rows: Array.isArray(sizeChartData.rows)
+              ? sizeChartData.rows.filter(r => r.sizeLabel?.trim())
+              : [],
+            guidelines: sizeChartData.guidelines.trim() || undefined,
+            diagramUrl: sizeChartData.diagramUrl?.trim() || undefined,
+          }
+        : undefined;
+
       const payload = {
         name: productForm.name.trim(),
         description: productForm.description.trim(),
@@ -1065,8 +1175,7 @@ const handleProductSubmit = async (e: React.FormEvent) => {
         sizes: Array.isArray(productForm.sizes) ? productForm.sizes : [],
         trackInventoryBySize: productForm.trackInventoryBySize,
         sizeInventory: Array.isArray(productForm.sizeInventory) ? productForm.sizeInventory : [],
-        sizeChartUrl: productForm.sizeChartUrl.trim() || undefined,
-        sizeChartTitle: productForm.sizeChartTitle.trim() || undefined,
+        sizeChart: sizeChartPayload,
         categoryId: (productForm as any).categoryId || undefined,
         subcategoryId: (productForm as any).subcategoryId || undefined,
         highlights: Array.isArray(productForm.highlights) ? productForm.highlights.filter(h => h.trim()) : [],
@@ -1802,24 +1911,107 @@ const handleProductSubmit = async (e: React.FormEvent) => {
                 </div>
               </div>
 
-              <div>
-                <Label htmlFor="sizeChartUrl">Size Chart URL (Image or PDF)</Label>
-                <Input
-                  id="sizeChartUrl"
-                  value={productForm.sizeChartUrl}
-                  onChange={(e) => setProductForm((p) => ({ ...p, sizeChartUrl: e.target.value }))}
-                  placeholder="https://example.com/size-chart.jpg"
-                />
-              </div>
+              <div className="border-t border-border pt-4">
+                <h3 className="text-sm font-semibold mb-4">Structured Size Chart (Alternative)</h3>
 
-              <div>
-                <Label htmlFor="sizeChartTitle">Size Chart Title</Label>
-                <Input
-                  id="sizeChartTitle"
-                  value={productForm.sizeChartTitle}
-                  onChange={(e) => setProductForm((p) => ({ ...p, sizeChartTitle: e.target.value }))}
-                  placeholder="Size Guide..."
-                />
+                <div>
+                  <Label htmlFor="sizeChartStructuredTitle">Size Chart Title</Label>
+                  <Input
+                    id="sizeChartStructuredTitle"
+                    value={productForm.sizeChart.title ?? ''}
+                    onChange={(e) => setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, title: e.target.value } }))}
+                    placeholder="e.g., KAJARU Printed Men... Size Chart"
+                  />
+                </div>
+
+                <div>
+                  <Label className="mt-4 block">Size Chart Rows</Label>
+                  <div className="space-y-3 mt-2">
+                    {[...Array(Math.max(1, (productForm.sizeChart.rows?.length ?? 0) + 1))].map((_, idx) => (
+                      <div key={idx} className="grid grid-cols-3 gap-2 items-end">
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Size Label</Label>
+                          <Input
+                            value={productForm.sizeChart.rows?.[idx]?.sizeLabel ?? ''}
+                            onChange={(e) => {
+                              const newRows = [...(productForm.sizeChart.rows ?? [])];
+                              if (!newRows[idx]) newRows[idx] = { sizeLabel: '', chest: '', brandSize: '' };
+                              newRows[idx].sizeLabel = e.target.value;
+                              setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, rows: newRows } }));
+                            }}
+                            placeholder="e.g., XS, S, M..."
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Chest</Label>
+                          <Input
+                            value={productForm.sizeChart.rows?.[idx]?.chest ?? ''}
+                            onChange={(e) => {
+                              const newRows = [...(productForm.sizeChart.rows ?? [])];
+                              if (!newRows[idx]) newRows[idx] = { sizeLabel: '', chest: '', brandSize: '' };
+                              newRows[idx].chest = e.target.value;
+                              setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, rows: newRows } }));
+                            }}
+                            placeholder="e.g., 30-32 in"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Brand Size</Label>
+                          <Input
+                            value={productForm.sizeChart.rows?.[idx]?.brandSize ?? ''}
+                            onChange={(e) => {
+                              const newRows = [...(productForm.sizeChart.rows ?? [])];
+                              if (!newRows[idx]) newRows[idx] = { sizeLabel: '', chest: '', brandSize: '' };
+                              newRows[idx].brandSize = e.target.value;
+                              setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, rows: newRows } }));
+                            }}
+                            placeholder="e.g., M, L..."
+                          />
+                        </div>
+                        {productForm.sizeChart.rows?.[idx]?.sizeLabel && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => {
+                              setProductForm((p) => ({
+                                ...p,
+                                sizeChart: {
+                                  ...p.sizeChart,
+                                  rows: p.sizeChart.rows?.filter((_, i) => i !== idx) ?? [],
+                                },
+                              }));
+                            }}
+                            className="col-span-3"
+                          >
+                            Remove Row
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <Label htmlFor="sizeChartGuidelines">Measurement Guidelines</Label>
+                  <Textarea
+                    id="sizeChartGuidelines"
+                    value={productForm.sizeChart.guidelines ?? ''}
+                    onChange={(e) => setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, guidelines: e.target.value } }))}
+                    placeholder="How to measure... (e.g., Chest: Measure across the fullest part of the chest)"
+                    rows={3}
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="sizeChartDiagramUrl">Measurement Diagram URL (Optional)</Label>
+                  <Input
+                    id="sizeChartDiagramUrl"
+                    value={productForm.sizeChart.diagramUrl ?? ''}
+                    onChange={(e) => setProductForm((p) => ({ ...p, sizeChart: { ...p.sizeChart, diagramUrl: e.target.value } }))}
+                    placeholder="https://example.com/measurement-diagram.png"
+                  />
+                </div>
               </div>
 
               <div>
@@ -2596,6 +2788,42 @@ const handleProductSubmit = async (e: React.FormEvent) => {
             </div>
           </div>
 
+          <div className="border-t border-border pt-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <Label className="text-base font-semibold">Feature Rows (T-SHIRTS, DENIMS, HOODIES)</Label>
+              <Button size="sm" variant="outline" onClick={()=>setHomeFeatureRows((arr)=>[...arr, { key: '', title: '', link: '', imageAlt: '' }])}>Add Row</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">Manage the large category sections on the home page.</p>
+            <div className="space-y-3">
+              {homeFeatureRows.length === 0 && <p className="text-sm text-muted-foreground">No feature rows yet.</p>}
+              {homeFeatureRows.map((row, idx) => (
+                <div key={idx} className="border rounded-md p-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs">Key (e.g., tshirts)</Label>
+                      <Input value={row.key} onChange={(e)=>setHomeFeatureRows((arr)=>{ const copy=[...arr]; copy[idx]={...copy[idx], key: e.target.value}; return copy; })} placeholder="tshirts" />
+                    </div>
+                    <div>
+                      <Label className="text-xs">Title (e.g., T-SHIRTS)</Label>
+                      <Input value={row.title} onChange={(e)=>setHomeFeatureRows((arr)=>{ const copy=[...arr]; copy[idx]={...copy[idx], title: e.target.value}; return copy; })} placeholder="T-SHIRTS" />
+                    </div>
+                  </div>
+                  <div>
+                    <Label className="text-xs">Link (e.g., /collection/t-shirts)</Label>
+                    <Input value={row.link} onChange={(e)=>setHomeFeatureRows((arr)=>{ const copy=[...arr]; copy[idx]={...copy[idx], link: e.target.value}; return copy; })} placeholder="/collection/t-shirts" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Image Alt Text (optional)</Label>
+                    <Input value={row.imageAlt || ''} onChange={(e)=>setHomeFeatureRows((arr)=>{ const copy=[...arr]; copy[idx]={...copy[idx], imageAlt: e.target.value}; return copy; })} placeholder="T-Shirts Collection" />
+                  </div>
+                  <div className="flex justify-end">
+                    <Button variant="destructive" size="sm" onClick={()=>setHomeFeatureRows((arr)=>arr.filter((_,i)=>i!==idx))}>Delete Row</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="flex gap-2">
             <Button onClick={saveHomeSettings} disabled={homeSaving || homeLoading}>
               {homeSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save Home Settings
@@ -2603,6 +2831,99 @@ const handleProductSubmit = async (e: React.FormEvent) => {
             <Button variant="outline" onClick={() => void fetchHomeSettings()}>Reload</Button>
           </div>
           {homeLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
+        </CardContent>
+      </Card>
+    </div>
+  );
+
+  const renderNotifications = () => (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold">Send Notifications</h2>
+        <p className="text-sm text-muted-foreground">Select users and send an email message.</p>
+      </div>
+      <Card className="shadow-sm">
+        <CardContent className="p-5 space-y-4">
+          <Input
+            placeholder="Search users..."
+            value={notifySearch}
+            onChange={(e) => setNotifySearch(e.target.value)}
+          />
+
+          <div className="border border-border rounded-lg bg-muted/30">
+            <ScrollArea className="h-80">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10">
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          checked={allNotifySelected}
+                          onCheckedChange={(v) => toggleNotifySelectAll(Boolean(v))}
+                          aria-label="Select All"
+                        />
+                      </div>
+                    </TableHead>
+                    <TableHead>User Name</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Joined Date</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredNotifyUsers.map((u) => {
+                    const id = String((u as any)._id || (u as any).id || '');
+                    const isChecked = notifySelectedIds.has(id);
+                    const joinedAt = u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN') : '-';
+                    return (
+                      <TableRow key={id} className="hover:bg-muted/50">
+                        <TableCell className="w-10">
+                          <Checkbox
+                            checked={isChecked}
+                            onCheckedChange={(v) => toggleNotifyUser(id, Boolean(v))}
+                            aria-label={`Select ${u.name}`}
+                          />
+                        </TableCell>
+                        <TableCell className="font-medium">{u.name || '-'}</TableCell>
+                        <TableCell className="text-muted-foreground">{u.email || '-'}</TableCell>
+                        <TableCell>{joinedAt}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {filteredNotifyUsers.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center text-sm text-muted-foreground py-6">
+                        No users found.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="notify-message">Message to send</Label>
+            <Textarea
+              id="notify-message"
+              placeholder="Write your message..."
+              value={notifyMessage}
+              onChange={(e) => setNotifyMessage(e.target.value)}
+              className="min-h-[120px]"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-sm text-muted-foreground">
+              {notifySelectedIds.size} selected
+            </div>
+            <Button
+              onClick={sendNotifications}
+              disabled={notifySending || notifySelectedIds.size === 0 || !notifyMessage.trim()}
+              className="rounded-full transition-all hover:shadow-md"
+            >
+              {notifySending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Send Email
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>
@@ -2620,6 +2941,8 @@ const handleProductSubmit = async (e: React.FormEvent) => {
         return renderOrders();
       case 'users':
         return renderUsers();
+      case 'notifications':
+        return renderNotifications();
       case 'support':
         return null;
       case 'contact':

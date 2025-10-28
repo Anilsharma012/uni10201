@@ -10,8 +10,11 @@ import { useToast } from "@/hooks/use-toast";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, escapeHtml } from "@/lib/utils";
 import { SizeChartModal } from "@/components/SizeChartModal";
+import { SizeChartTableModal } from "@/components/SizeChartTableModal";
+import { ReviewModal } from "@/components/ReviewModal";
+import ReviewsList from "@/components/ReviewsList";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 const resolveImage = (src?: string) => {
@@ -50,6 +53,12 @@ type P = {
   sizeInventory?: Array<{ code: string; label: string; qty: number }>;
   sizeChartUrl?: string;
   sizeChartTitle?: string;
+  sizeChart?: {
+    title?: string;
+    rows?: Array<{ sizeLabel: string; chest: string; brandSize: string }>;
+    guidelines?: string;
+    diagramUrl?: string;
+  };
   updatedAt?: string;
 };
 
@@ -66,7 +75,11 @@ const ProductDetail = () => {
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [showSizeChart, setShowSizeChart] = useState(false);
+  const [showSizeChartTable, setShowSizeChartTable] = useState(false);
   const [sizeStockError, setSizeStockError] = useState<string>('');
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [isVerifiedBuyer, setIsVerifiedBuyer] = useState(false);
+  const [reviewKey, setReviewKey] = useState(0);
 
   useEffect(() => {
     (async () => {
@@ -82,6 +95,37 @@ const ProductDetail = () => {
       }
     })();
   }, [id]);
+
+  useEffect(() => {
+    const checkVerifiedBuyer = async () => {
+      if (!user || !product?._id && !product?.id) {
+        setIsVerifiedBuyer(false);
+        return;
+      }
+
+      try {
+        const { ok, json } = await api('/api/orders/mine');
+        if (!ok || !Array.isArray(json?.data)) {
+          setIsVerifiedBuyer(false);
+          return;
+        }
+
+        const productId = product._id || product.id;
+        const hasPurchased = json.data.some(order =>
+          Array.isArray(order.items) &&
+          order.items.some((item: any) =>
+            String(item.productId || item.id) === String(productId)
+          )
+        );
+
+        setIsVerifiedBuyer(hasPurchased);
+      } catch (e) {
+        setIsVerifiedBuyer(false);
+      }
+    };
+
+    checkVerifiedBuyer();
+  }, [user, product?._id, product?.id]);
 
   const img = useMemo(() => resolveImage(product?.image_url || (product?.images?.[0] || '')), [product]);
   const title = product?.title || product?.name || '';
@@ -136,14 +180,16 @@ const ProductDetail = () => {
       : (product.stock ?? 0);
 
     if (currentStock === 0) {
-      setSizeStockError(usingSizeInventory && selectedSize ? `Size ${selectedSize} is out of stock` : 'Out of stock');
-      toast({ title: 'Out of stock', description: setSizeStockError, variant: 'destructive' });
+      const errorMsg = usingSizeInventory && selectedSize ? `Size ${selectedSize} is out of stock` : 'Out of stock';
+      setSizeStockError(errorMsg);
+      toast({ title: 'Out of stock', variant: 'destructive' });
       return;
     }
 
     if (quantity > currentStock) {
-      setSizeStockError(`Only ${currentStock} available for ${usingSizeInventory && selectedSize ? `size ${selectedSize}` : 'this item'}`);
-      toast({ title: 'Insufficient stock', description: `Only ${currentStock} available`, variant: 'destructive' });
+      const errorMsg = `Only ${currentStock} available${usingSizeInventory && selectedSize ? ` for size ${selectedSize}` : ''}`;
+      setSizeStockError(errorMsg);
+      toast({ title: 'Insufficient stock', description: errorMsg, variant: 'destructive' });
       return;
     }
 
@@ -178,7 +224,8 @@ const ProductDetail = () => {
       : (product.stock ?? 0);
 
     if (currentStock === 0) {
-      setSizeStockError(usingSizeInventory && selectedSize ? `Size ${selectedSize} is out of stock` : 'Out of stock');
+      const errorMsg = usingSizeInventory && selectedSize ? `Size ${selectedSize} is out of stock` : 'Out of stock';
+      setSizeStockError(errorMsg);
       toast({ title: 'Out of stock', variant: 'destructive' });
       return;
     }
@@ -247,7 +294,18 @@ const ProductDetail = () => {
               <div className="mb-6">
                 <div className="flex items-center justify-between mb-3">
                   <label className="block text-sm font-semibold">Size</label>
-                  {product.sizeChartUrl && (
+                  {product.sizeChart ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowSizeChartTable(true)}
+                      className="text-xs"
+                    >
+                      <Ruler className="h-3 w-3 mr-1" />
+                      Size Chart
+                    </Button>
+                  ) : product.sizeChartUrl && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -309,7 +367,18 @@ const ProductDetail = () => {
               <div className="mb-6">
                 <div className="flex items-center justify-between mb-3">
                   <label className="block text-sm font-semibold">Size</label>
-                  {product.sizeChartUrl && (
+                  {product.sizeChart ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowSizeChartTable(true)}
+                      className="text-xs"
+                    >
+                      <Ruler className="h-3 w-3 mr-1" />
+                      Size Chart
+                    </Button>
+                  ) : product.sizeChartUrl && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -381,6 +450,32 @@ const ProductDetail = () => {
                   Buy Now
                 </Button>
               )}
+              {user ? (
+                <Button
+                  size="lg"
+                  variant={isVerifiedBuyer ? 'secondary' : 'outline'}
+                  className="w-full"
+                  onClick={() => setShowReviewModal(true)}
+                  disabled={!isVerifiedBuyer}
+                >
+                  {isVerifiedBuyer ? 'Write a Review' : 'Available after purchase'}
+                </Button>
+              ) : (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="w-full">
+                        <Button size="lg" variant="outline" className="w-full" disabled>
+                          Write a Review
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Sign in to write a review
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
             </div>
 
             {/* Product Details Section */}
@@ -428,9 +523,9 @@ const ProductDetail = () => {
                     <h3 className="text-lg font-semibold mb-4">Description</h3>
                     <div className="text-muted-foreground leading-relaxed space-y-2">
                       {descriptionExpanded || (product.longDescription.length <= 250) ? (
-                        <p className="whitespace-pre-wrap">{product.longDescription}</p>
+                        <p className="whitespace-pre-wrap">{escapeHtml(product.longDescription)}</p>
                       ) : (
-                        <p className="whitespace-pre-wrap">{product.longDescription.substring(0, 250)}...</p>
+                        <p className="whitespace-pre-wrap">{escapeHtml(product.longDescription.substring(0, 250))}...</p>
                       )}
                       {product.longDescription.length > 250 && (
                         <button
@@ -458,13 +553,33 @@ const ProductDetail = () => {
 
           </div>
         </div>
+
+        <ReviewsList key={reviewKey} productId={product?._id || product?.id || ''} />
       </main>
+
+      <ReviewModal
+        open={showReviewModal}
+        onOpenChange={setShowReviewModal}
+        productId={product?._id || product?.id || ''}
+        onSuccess={() => {
+          setReviewKey(prev => prev + 1);
+        }}
+      />
 
       <SizeChartModal
         open={showSizeChart}
         onOpenChange={setShowSizeChart}
         title={product?.sizeChartTitle || "Size Chart"}
         chartUrl={product?.sizeChartUrl}
+      />
+
+      <SizeChartTableModal
+        open={showSizeChartTable}
+        onOpenChange={setShowSizeChartTable}
+        title={product?.sizeChart?.title || `${title} • Size Chart`}
+        rows={product?.sizeChart?.rows}
+        guidelines={product?.sizeChart?.guidelines}
+        diagramUrl={product?.sizeChart?.diagramUrl}
       />
 
       <Footer />
