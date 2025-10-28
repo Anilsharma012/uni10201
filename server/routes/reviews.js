@@ -156,6 +156,7 @@ router.get('/admin/reviews', requireAuth, requireAdmin, async (req, res) => {
     const docs = await Review.find(query)
       .populate('userId', 'name email')
       .populate('productId', 'title')
+      .populate('replies.authorId', 'name email role')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum)
@@ -221,6 +222,34 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res) => {
     const { id } = req.params;
     await Review.findByIdAndDelete(id);
     return res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    return res.status(500).json({ ok: false, message: 'Server error' });
+  }
+});
+
+// Admin: reply to a review
+router.post('/admin/reviews/reply', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { reviewId, text } = req.body || {};
+    if (!reviewId || !text || !String(text).trim()) {
+      return res.status(400).json({ ok: false, message: 'reviewId and text are required' });
+    }
+
+    const review = await Review.findById(reviewId);
+    if (!review) return res.status(404).json({ ok: false, message: 'Review not found' });
+
+    const reply = { authorId: req.user._id, text: sanitizeText(String(text).slice(0, 2000)), createdAt: new Date() };
+    review.replies = Array.isArray(review.replies) ? review.replies : [];
+    review.replies.push(reply);
+    await review.save();
+
+    const updated = await Review.findById(review._id)
+      .populate('userId', 'name email')
+      .populate('replies.authorId', 'name email role')
+      .lean();
+
+    return res.json({ ok: true, data: updated });
   } catch (e) {
     console.error(e);
     return res.status(500).json({ ok: false, message: 'Server error' });

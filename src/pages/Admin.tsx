@@ -31,6 +31,7 @@ import {
   Tags,
   MessageCircle,
   Megaphone,
+  Star,
 } from 'lucide-react';
 import {
   Dialog,
@@ -89,6 +90,7 @@ const NAV_ITEMS = [
     { id: 'categories', label: 'Categories', icon: Tags },
     { id: 'orders', label: 'Orders', icon: Receipt },
     { id: 'users', label: 'Users', icon: Users2 },
+    { id: 'reviews', label: 'User Reviews', icon: Star },
     { id: 'notifications', label: 'Notifications', icon: Megaphone },
     { id: 'home', label: 'Home Ticker & New Arrivals', icon: LayoutDashboard },
     { id: 'support', label: 'Support Center', icon: MessageCircle },
@@ -413,6 +415,14 @@ const Admin = () => {
   const [notifySelectedIds, setNotifySelectedIds] = useState<Set<string>>(new Set());
   const [notifyMessage, setNotifyMessage] = useState('');
   const [notifySending, setNotifySending] = useState(false);
+
+  // Reviews (admin)
+  type AdminReview = { _id: string; text: string; rating?: number; createdAt: string; userId?: { name?: string; email?: string }; replies?: Array<{ authorId?: { name?: string; email?: string }, text: string, createdAt: string }> };
+  const [reviews, setReviews] = useState<AdminReview[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [activeReview, setActiveReview] = useState<AdminReview | null>(null);
 
   const filteredNotifyUsers = useMemo(() => {
     const q = notifySearch.trim().toLowerCase();
@@ -2836,6 +2846,138 @@ const handleProductSubmit = async (e: React.FormEvent) => {
     </div>
   );
 
+  const fetchAdminReviews = async () => {
+    try {
+      setReviewsLoading(true);
+      const data = await apiFetch<AdminReview[]>(`/api/reviews/admin/reviews?limit=200&v=${Date.now()}`);
+      const arr = Array.isArray(data) ? data : (Array.isArray((data as any)?.data) ? (data as any).data : []);
+      setReviews(arr);
+    } catch (e:any) {
+      console.warn('Failed to load reviews', e?.message || e);
+    } finally {
+      setReviewsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSection === 'reviews') fetchAdminReviews();
+  }, [activeSection]);
+
+  const openReply = (rev: AdminReview) => {
+    setActiveReview(rev);
+    setReplyText('');
+    setReplyOpen(true);
+  };
+
+  const sendReviewReply = async () => {
+    if (!activeReview || !replyText.trim()) {
+      toast.error('Please write a reply');
+      return;
+    }
+    try {
+      const updated = await apiFetch<AdminReview>(`/api/admin/reviews/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ reviewId: activeReview._id, text: replyText.trim() }),
+      });
+      setReviews((prev) => prev.map((r) => (r._id === activeReview._id ? (updated as any) : r)));
+      setReplyOpen(false);
+      toast.success('Reply sent');
+    } catch (e:any) {
+      toast.error(e?.message || 'Failed to send reply');
+    }
+  };
+
+  const deleteReview = async (id: string) => {
+    if (!confirm('Delete this review?')) return;
+    try {
+      await apiFetch(`/api/reviews/${id}`, { method: 'DELETE' });
+      setReviews((prev) => prev.filter((r) => r._id !== id));
+      toast.success('Review deleted');
+    } catch (e:any) {
+      toast.error(e?.message || 'Failed to delete');
+    }
+  };
+
+  const renderReviews = () => (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold">User Reviews</h2>
+      </div>
+      <Card className="shadow-sm rounded-xl bg-[#f9fafb]">
+        <CardContent className="p-4">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>User Name</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Review</TableHead>
+                  <TableHead>Rating</TableHead>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {reviews.map((r) => (
+                  <TableRow key={r._id} className="hover:bg-muted/50">
+                    <TableCell className="font-medium">{r.userId?.name || '-'}</TableCell>
+                    <TableCell className="text-muted-foreground">{r.userId?.email || '-'}</TableCell>
+                    <TableCell className="max-w-[360px]">
+                      <div className="text-sm whitespace-pre-wrap">{r.text}</div>
+                      {Array.isArray(r.replies) && r.replies.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          {r.replies.map((rep, i) => (
+                            <div key={i} className="text-xs text-muted-foreground border-l pl-2">
+                              <span className="font-medium">{rep.authorId?.name || 'Admin'}:</span> {rep.text}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>{r.rating ?? '-'}</TableCell>
+                    <TableCell>{new Date(r.createdAt).toLocaleDateString('en-IN')}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Button size="sm" variant="outline" onClick={() => openReply(r)}>Reply</Button>
+                        <Button size="sm" variant="destructive" onClick={() => deleteReview(r._id)}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {(!reviews || reviews.length === 0) && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-6">
+                      {reviewsLoading ? 'Loading...' : 'No reviews found.'}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Dialog open={replyOpen} onOpenChange={setReplyOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reply to Review</DialogTitle>
+            <DialogDescription>Send a response to the user. This will appear under their review.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label>Reply</Label>
+            <Textarea value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Write your reply..." className="min-h-[120px]" />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setReplyOpen(false)}>Cancel</Button>
+            <Button onClick={sendReviewReply}>Send Reply</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+
   const renderNotifications = () => (
     <div className="space-y-6">
       <div>
@@ -2941,6 +3083,8 @@ const handleProductSubmit = async (e: React.FormEvent) => {
         return renderOrders();
       case 'users':
         return renderUsers();
+      case 'reviews':
+        return renderReviews();
       case 'notifications':
         return renderNotifications();
       case 'support':

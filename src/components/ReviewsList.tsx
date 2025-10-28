@@ -5,12 +5,14 @@ import { useToast } from '@/hooks/use-toast';
 import { api } from '@/lib/api';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+interface ReviewReply { authorId?: { name?: string }; text: string; createdAt: string }
 interface Review {
   _id: string;
   text: string;
   images: string[];
   userId: { name: string };
   createdAt: string;
+  replies?: ReviewReply[];
 }
 
 interface ReviewsListProps {
@@ -120,8 +122,8 @@ const ReviewsList = ({ productId }: ReviewsListProps) => {
                           onError={(e) => {
                             const el = e.currentTarget as HTMLImageElement;
                             const cur = String(el.src || '');
-                            const candidate = cur.includes('/api/uploads') 
-                              ? cur.replace('/api/uploads', '/uploads') 
+                            const candidate = cur.includes('/api/uploads')
+                              ? cur.replace('/api/uploads', '/uploads')
                               : (cur.includes('/uploads') ? `/api${cur}` : '/placeholder.svg');
                             if (candidate !== cur) el.src = candidate;
                             else el.src = '/placeholder.svg';
@@ -129,6 +131,22 @@ const ReviewsList = ({ productId }: ReviewsListProps) => {
                         />
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {Array.isArray(review.replies) && review.replies.length > 0 && (
+                  <div className="mt-3 rounded-md bg-muted/40 p-3 text-sm">
+                    <p className="font-medium mb-2">Store replies</p>
+                    <div className="space-y-2">
+                      {review.replies.map((r, i) => (
+                        <div key={i} className="border-l-2 border-border pl-3">
+                          <div className="text-xs text-muted-foreground">
+                            {r.authorId?.name || 'Admin'} • {formatDate(r.createdAt)}
+                          </div>
+                          <div className="whitespace-pre-wrap">{r.text}</div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
