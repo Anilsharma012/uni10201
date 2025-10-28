@@ -593,7 +593,7 @@ const Admin = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, authLoading, adminUser]);
 
-  // When the admin navigates to Users tab, ensure we have latest users
+  // When the admin navigates to different tabs
   useEffect(() => {
     if (activeSection === 'users' && users.length === 0 && isAdmin) {
       void fetchAdminResources();
@@ -612,6 +612,9 @@ const Admin = () => {
     }
     if (activeSection === 'home') {
       void fetchHomeSettings();
+    }
+    if (activeSection === 'reviews') {
+      void fetchAdminReviews();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, overviewRange, navigate]);
@@ -2859,9 +2862,6 @@ const handleProductSubmit = async (e: React.FormEvent) => {
     }
   };
 
-  useEffect(() => {
-    if (activeSection === 'reviews') fetchAdminReviews();
-  }, [activeSection]);
 
   const openReply = (rev: AdminReview) => {
     setActiveReview(rev);
