@@ -333,4 +333,27 @@ router.post('/notify', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
+const Review = require('../models/Review');
+
+// Admin: reply to user review (mirror endpoint for /api/admin)
+router.post('/reviews/reply', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { reviewId, text } = req.body || {};
+    if (!reviewId || !text || !String(text).trim()) {
+      return res.status(400).json({ ok: false, message: 'reviewId and text are required' });
+    }
+    const sanitize = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+    const review = await Review.findById(reviewId);
+    if (!review) return res.status(404).json({ ok: false, message: 'Review not found' });
+    review.replies = Array.isArray(review.replies) ? review.replies : [];
+    review.replies.push({ authorId: req.user._id, text: sanitize(String(text).slice(0,2000)), createdAt: new Date() });
+    await review.save();
+    const updated = await Review.findById(review._id).populate('userId','name email').populate('replies.authorId','name email role').lean();
+    return res.json({ ok: true, data: updated });
+  } catch (e) {
+    console.error('Admin reply error:', e);
+    return res.status(500).json({ ok: false, message: 'Server error' });
+  }
+});
+
 module.exports = router;
