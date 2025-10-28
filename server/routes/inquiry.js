@@ -62,6 +62,7 @@ router.post('/submit', async (req, res) => {
       to: adminEmail,
       replyTo: email,
       subject: `New Inquiry: ${subject}`,
+      text: `New Inquiry\nName: ${name}\nEmail: ${email}\nPhone: ${phone}\nSubject: ${subject}\nPreferred Contact: ${contact_method}\n\nMessage:\n${message}`,
       html: htmlContent,
     });
 
